@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useScroll } from "framer-motion";
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronRight, Copy, Github, Linkedin, Menu, X, Activity, Cpu, Database, Network, Terminal, Zap } from "lucide-react";
 import type { GitHubProfile } from "@/lib/github";
@@ -7,7 +7,210 @@ import { projects, skills, type Project } from "@/data/portfolio";
 const filters = ["All","Applied AI","Full-Stack","Computer Vision","Vehicle Telemetry","Mobile Computing","Cross-Platform","Machine Learning","Educational Data Mining"] as const;
 type Filter = typeof filters[number];
 const projectById = Object.fromEntries(projects.map(project=>[project.id,project])) as Record<string,Project>;
-function InteractiveTerminal({github,onSelectProject}:{github:GitHubProfile;onSelectProject:(project:Project)=>void}) {
+function SpaceInvadersModal({open,onClose}:{open:boolean;onClose:()=>void}) {
+ const canvasRef=useRef<HTMLCanvasElement|null>(null);
+ const [hud,setHud]=useState({score:0,wave:1,lives:1});
+ const [gameOver,setGameOver]=useState(false);
+ const [gameKey,setGameKey]=useState(0);
+ const keysRef=useState<{left:boolean;right:boolean;shoot:boolean}>({left:false,right:false,shoot:false})[0];
+
+ useEffect(()=>{
+  if(!open)return;
+  const onKey=(e:KeyboardEvent)=>{
+   if(e.key==="Escape")onClose();
+   if((e.key==="r"||e.key==="R")&&gameOver)setGameKey(k=>k+1);
+   if(e.key==="ArrowLeft"||e.key==="a"||e.key==="A")keysRef.left=true;
+   if(e.key==="ArrowRight"||e.key==="d"||e.key==="D")keysRef.right=true;
+   if(e.key===" "){e.preventDefault();keysRef.shoot=true;}
+  };
+  const onKeyUp=(e:KeyboardEvent)=>{
+   if(e.key==="ArrowLeft"||e.key==="a"||e.key==="A")keysRef.left=false;
+   if(e.key==="ArrowRight"||e.key==="d"||e.key==="D")keysRef.right=false;
+   if(e.key===" ")keysRef.shoot=false;
+  };
+  window.addEventListener("keydown",onKey);
+  window.addEventListener("keyup",onKeyUp);
+  return()=>{window.removeEventListener("keydown",onKey);window.removeEventListener("keyup",onKeyUp);};
+ },[open,onClose,keysRef,gameOver]);
+
+ useEffect(()=>{
+  const canvas=canvasRef.current;
+  if(!open||!canvas)return;
+  const ctx=canvas.getContext("2d");
+  if(!ctx)return;
+  setHud({score:0,wave:1,lives:1});
+  setGameOver(false);
+
+  const W=800,H=600;
+  const COLORS=["#DC5AE6","#46D2F0","#FADC46"];
+  const POINTS=[30,20,10];
+  const stars=Array.from({length:70},()=>({x:Math.random()*W,y:Math.random()*H}));
+
+  const createWave=(waveNum:number)=>{
+   const list:{x:number;y:number;w:number;h:number;color:string;points:number}[]=[];
+   const startX=140,startY=65+Math.min(waveNum-1,4)*18;
+   for(let r=0;r<3;r++){
+    for(let c=0;c<6;c++){
+     list.push({x:150+c*84,y:startY+r*48,w:36,h:26,color:COLORS[r],points:POINTS[r]});
+    }
+   }
+   return list;
+  };
+
+  const createShields=()=>{
+   const blocks:{x:number;y:number;w:number;h:number}[]=[];
+   const bs=8,sy=H-135;
+   for(let i=0;i<4;i++){
+    const bx=115+i*175;
+    for(let row=0;row<4;row++){
+     for(let col=0;col<9;col++){
+      if(row===3&&col>=2&&col<=6)continue;
+      if(row===0&&(col===0||col===8))continue;
+      blocks.push({x:bx+col*bs,y:sy+row*bs,w:bs,h:bs});
+     }
+    }
+   }
+   return blocks;
+  };
+
+  const hit=(a:{x:number;y:number;w:number;h:number},b:{x:number;y:number;w:number;h:number})=>
+   a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+
+  let px=W/2-24,py=H-55,pw=48,ph=24,cooldown=0,lives=1,score=0,wave=1;
+  let alienDir=1,animTimer=0,animFrame=0,ended=false,raf=0;
+  let aliens=createWave(1);
+  const shields=createShields();
+  const pBullets:{x:number;y:number;w:number;h:number}[]=[];
+  const eBullets:{x:number;y:number;w:number;h:number}[]=[];
+
+  const loop=()=>{
+   if(!ended){
+    if(keysRef.left)px-=10;
+    if(keysRef.right)px+=10;
+    px=Math.max(16,Math.min(W-pw-16,px));
+    if(cooldown>0)cooldown--;
+    if(keysRef.shoot&&cooldown===0){cooldown=6;pBullets.push({x:px+pw/2-2,y:py-12,w:4,h:12});}
+
+    const speed=4.2+(18-aliens.length)*0.25+(wave-1)*1.0;
+    animTimer++;
+    if(animTimer>=Math.max(3,Math.floor(14-speed*1.5))){animTimer=0;animFrame^=1;}
+
+    let hitEdge=false;
+    for(const al of aliens){
+     al.x+=alienDir*speed;
+     if(al.x+al.w>=W-16||al.x<=16)hitEdge=true;
+    }
+    if(hitEdge){
+     alienDir*=-1;
+     for(const al of aliens){
+      al.y+=30;
+      if(al.y+al.h>=py){ended=true;setGameOver(true);}
+     }
+    }
+
+    if(aliens.length>0&&Math.random()<0.07+wave*0.015){
+     const s=aliens[Math.floor(Math.random()*aliens.length)];
+     eBullets.push({x:s.x+s.w/2-2,y:s.y+s.h,w:4,h:12});
+    }
+
+    for(let i=pBullets.length-1;i>=0;i--){
+     const b=pBullets[i];
+     b.y-=16;
+     if(b.y+b.h<0){pBullets.splice(i,1);continue;}
+     const sIdx=shields.findIndex(sh=>hit(b,sh));
+     if(sIdx!==-1){shields.splice(sIdx,1);pBullets.splice(i,1);continue;}
+     const aIdx=aliens.findIndex(al=>hit(b,al));
+     if(aIdx!==-1){
+      score+=aliens[aIdx].points;
+      aliens.splice(aIdx,1);
+      pBullets.splice(i,1);
+      setHud({score,wave,lives});
+     }
+    }
+
+    for(let i=eBullets.length-1;i>=0;i--){
+     const b=eBullets[i];
+     b.y+=9.5;
+     if(b.y>H){eBullets.splice(i,1);continue;}
+     const sIdx=shields.findIndex(sh=>hit(b,sh));
+     if(sIdx!==-1){shields.splice(sIdx,1);eBullets.splice(i,1);continue;}
+     if(hit(b,{x:px,y:py,w:pw,h:ph})){
+      eBullets.splice(i,1);
+      lives-=1;
+      setHud({score,wave,lives});
+      if(lives<=0){ended=true;setGameOver(true);}
+     }
+    }
+
+    if(aliens.length===0){
+     wave+=1;
+     aliens=createWave(wave);
+     pBullets.length=0;
+     eBullets.length=0;
+     setHud({score,wave,lives});
+    }
+   }
+
+   ctx.fillStyle="#0A0A12";
+   ctx.fillRect(0,0,W,H);
+   ctx.fillStyle="#5A5A78";
+   for(const s of stars)ctx.fillRect(s.x,s.y,1.5,1.5);
+
+   ctx.fillStyle="#3CE66E";
+   for(const sh of shields)ctx.fillRect(sh.x,sh.y,sh.w,sh.h);
+
+   const legOff=animFrame%2===0?0:4;
+   for(const al of aliens){
+    ctx.fillStyle=al.color;
+    ctx.fillRect(al.x+4,al.y+4,al.w-8,al.h-10);
+    ctx.fillStyle="#0A0A12";
+    ctx.fillRect(al.x+10,al.y+9,5,5);
+    ctx.fillRect(al.x+al.w-15,al.y+9,5,5);
+    ctx.fillStyle=al.color;
+    ctx.fillRect(al.x+4+legOff,al.y+al.h-6,6,6);
+    ctx.fillRect(al.x+al.w-10-legOff,al.y+al.h-6,6,6);
+   }
+
+   ctx.fillStyle="#F0F0F0";
+   for(const b of pBullets)ctx.fillRect(b.x,b.y,b.w,b.h);
+   ctx.fillStyle="#EB4650";
+   for(const b of eBullets)ctx.fillRect(b.x,b.y,b.w,b.h);
+
+   ctx.fillStyle="#3CE66E";
+   ctx.fillRect(px,py+8,pw,16);
+   ctx.fillRect(px+pw/2-6,py,12,10);
+
+   raf=requestAnimationFrame(loop);
+  };
+  raf=requestAnimationFrame(loop);
+  return()=>cancelAnimationFrame(raf);
+ },[open,gameKey,canvasRef,keysRef]);
+
+ return <AnimatePresence>{open&&<motion.div className="drawer-backdrop" style={{justifyContent:"center",alignItems:"center",padding:16}} initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
+  <motion.div role="dialog" aria-modal="true" aria-label="Space Invaders Mini Game" className="card game-modal" initial={{scale:0.94,opacity:0}} animate={{scale:1,opacity:1}} exit={{scale:0.94,opacity:0}}>
+   <div className="game-head">
+    <span className="mono" style={{color:"var(--cyan)",fontWeight:700}}>SCORE: {hud.score} &nbsp; WAVE: {hud.wave} &nbsp; LIVES: {hud.lives}</span>
+    <button className="icon-btn" onClick={onClose} aria-label="Close game"><X size={18}/></button>
+   </div>
+   <div className="game-stage">
+    <canvas ref={canvasRef} width={800} height={600} className="game-canvas"/>
+    {gameOver&&<div className="game-overlay">
+     <p className="mono" style={{fontSize:22,color:"var(--red)",fontWeight:700,margin:0}}>GAME OVER</p>
+     <p className="mono" style={{fontSize:12,color:"var(--text)",margin:0}}>Final Score: {hud.score}</p>
+     <button className="btn btn-primary mono" onClick={()=>setGameKey(k=>k+1)}>PLAY AGAIN (R)</button>
+    </div>}
+   </div>
+   <div className="game-controls">
+    <button type="button" className="btn mono" onMouseDown={()=>{keysRef.left=true;}} onMouseUp={()=>{keysRef.left=false;}} onMouseLeave={()=>{keysRef.left=false;}} onTouchStart={()=>{keysRef.left=true;}} onTouchEnd={()=>{keysRef.left=false;}}>◀</button>
+    <button type="button" className="btn btn-primary mono" onMouseDown={()=>{keysRef.shoot=true;}} onMouseUp={()=>{keysRef.shoot=false;}} onMouseLeave={()=>{keysRef.shoot=false;}} onTouchStart={()=>{keysRef.shoot=true;}} onTouchEnd={()=>{keysRef.shoot=false;}}>FIRE</button>
+    <button type="button" className="btn mono" onMouseDown={()=>{keysRef.right=true;}} onMouseUp={()=>{keysRef.right=false;}} onMouseLeave={()=>{keysRef.right=false;}} onTouchStart={()=>{keysRef.right=true;}} onTouchEnd={()=>{keysRef.right=false;}}>▶</button>
+   </div>
+   <p className="mono muted" style={{fontSize:10,textAlign:"center",margin:0}}>Move: ← → or A / D &middot; Shoot: Space &middot; Restart: R</p>
+  </motion.div>
+ </motion.div>}</AnimatePresence>;
+}
+
+function InteractiveTerminal({github,onSelectProject,onPlay}:{github:GitHubProfile;onSelectProject:(project:Project)=>void;onPlay:()=>void}) {
  const [input,setInput]=useState("");
  const [history,setHistory]=useState<{cmd:string;lines:string[]}[]>([
   {cmd:"whoami",lines:["Jaden Morales — CS & Applied AI @ College of Charleston (2027)","Building full-stack web apps, mobile tools, and smart AI products."]}
@@ -17,7 +220,8 @@ function InteractiveTerminal({github,onSelectProject}:{github:GitHubProfile;onSe
   if(!cmd)return;
   if(cmd==="clear"){setHistory([]);setInput("");return;}
   let lines:string[]=[];
-  if(cmd==="help") lines=["Commands: about, projects, skills, resume, contact, clear"];
+  if(cmd==="help") lines=["Commands: about, projects, skills, resume, contact, play, clear"];
+  else if(cmd==="play") { lines=["Launching Space Invaders..."]; onPlay(); }
   else if(cmd==="about"||cmd==="whoami") lines=["Jaden Morales — Charleston, SC","B.A. Computer Science, Minor in Applied AI (Expected May 2027)"];
   else if(cmd==="projects") lines=projects.map(p=>`${p.number}  ${p.name} — ${p.category.join(", ")}`);
   else if(cmd==="skills") lines=skills.map(s=>`${s.title}: ${s.items.slice(0,5).join(", ")}`);
@@ -34,7 +238,7 @@ function InteractiveTerminal({github,onSelectProject}:{github:GitHubProfile;onSe
    <span className="live-chip"><i/> INTERACTIVE</span>
   </div>
   <div className="terminal-chips" role="group" aria-label="Quick terminal commands">
-   {["about","projects","skills","resume","contact"].map(c=><button key={c} type="button" className="terminal-chip mono" onClick={()=>runCommand(c)}>{c}</button>)}
+   {["about","projects","skills","resume","contact","play"].map(c=><button key={c} type="button" className="terminal-chip mono" onClick={()=>runCommand(c)}>{c}</button>)}
   </div>
   <div className="terminal-body mono" aria-live="polite">
    {history.length===0&&<div className="terminal-muted">Type a command or click one above. Try &apos;help&apos;.</div>}
@@ -86,14 +290,17 @@ function Drawer({project,onClose}:{project:Project|null;onClose:()=>void}) {
  </motion.div>}</AnimatePresence>;
 }
 export function Portfolio({github}:{github:GitHubProfile}) {
- const [filter,setFilter]=useState<Filter>("All"),[selected,setSelected]=useState<Project|null>(null),[activeArchitecture,setActiveArchitecture]=useState(projects[0].id),[mobileOpen,setMobileOpen]=useState(false),[copied,setCopied]=useState(false);
+ const [filter,setFilter]=useState<Filter>("All"),[selected,setSelected]=useState<Project|null>(null),[activeArchitecture,setActiveArchitecture]=useState(projects[0].id),[mobileOpen,setMobileOpen]=useState(false),[copied,setCopied]=useState(false),[gameOpen,setGameOpen]=useState(false),[ufos,setUfos]=useState([{top:8,reverse:false,delay:0},{top:20,reverse:true,delay:-1.4},{top:33,reverse:false,delay:-2.8},{top:46,reverse:true,delay:-4.1},{top:59,reverse:false,delay:-0.9},{top:71,reverse:true,delay:-3.3},{top:82,reverse:false,delay:-5.0},{top:92,reverse:true,delay:-2.1}]);
  const visible=filter==="All"?projects:projects.filter(project=>project.category.includes(filter)); const {scrollYProgress}=useScroll();
  const handleCopy=async()=>{try{await navigator.clipboard.writeText("jadensmorales04@gmail.com");setCopied(true);window.setTimeout(()=>setCopied(false),2200)}catch{window.location.href="mailto:jadensmorales04@gmail.com"}};
  return <>
  <motion.div className="scroll-progress" style={{scaleX:scrollYProgress}} aria-hidden="true"/>
+ {ufos.map((u,idx)=><div key={idx} className={u.reverse?"ufo-flyby reverse":"ufo-flyby"} style={{top:`${u.top}%`,animationDelay:`${u.delay}s`}} onAnimationIteration={()=>setUfos(prev=>prev.map((item,i)=>i===idx?{...item,top:5+Math.floor(Math.random()*88),reverse:Math.random()<0.5}:item))} aria-hidden="true">
+  <svg viewBox="0 0 16 7" fill="currentColor"><path d="M5 0h6v1H5V0zM3 1h10v1H3V1zM1 2h14v2H1V2zM0 4h16v1H0V4zM2 5h2v2H2V5zm5 0h2v2H7V5zm5 0h2v2h-2V5z"/></svg>
+ </div>)}
  <header className="nav"><div className="shell nav-inner"><a href="#home" className="wordmark mono">jaden<span>.</span>morales<i className="brand-pulse"/></a><nav id="main-navigation" className={mobileOpen?"nav-links open":"nav-links"} aria-label="Main navigation"><a onClick={()=>setMobileOpen(false)} href="#projects"><span className="mono" style={{color:"var(--muted)",marginRight:5}}>01</span>Projects</a><a onClick={()=>setMobileOpen(false)} href="#skills"><span className="mono" style={{color:"var(--muted)",marginRight:5}}>02</span>Skills</a><a onClick={()=>setMobileOpen(false)} href="#experience"><span className="mono" style={{color:"var(--muted)",marginRight:5}}>03</span>Experience</a><a onClick={()=>setMobileOpen(false)} href="#contact"><span className="mono" style={{color:"var(--muted)",marginRight:5}}>04</span>Contact</a><a className="nav-resume" href="/JadenMoralesResume.pdf" target="_blank" rel="noreferrer">Resume <ArrowUpRight size={14}/></a><a href="https://github.com/moralesjs-hub" target="_blank" rel="noreferrer" aria-label="GitHub profile"><Github size={17}/></a><a href="https://www.linkedin.com/in/jadensmorales/" target="_blank" rel="noreferrer" aria-label="LinkedIn profile"><Linkedin size={17}/></a></nav><button className="mobile-menu icon-btn" onClick={()=>setMobileOpen(!mobileOpen)} aria-label={mobileOpen?"Close menu":"Open menu"} aria-expanded={mobileOpen} aria-controls="main-navigation">{mobileOpen?<X/>:<Menu/>}</button></div></header>
  <main id="home"><section className="hero"><div className="hero-dots"/><div className="shell hero-layout"><motion.div className="hero-copy" initial={{opacity:0,y:18}} animate={{opacity:1,y:0}} transition={{duration:.65}}><div className="status"><span className="pulse"/>AVAILABLE &middot; OPEN TO SOFTWARE &amp; AI ROLES</div><p className="eyebrow mono hero-kicker">COMPUTER SCIENCE / APPLIED AI</p><h1>Jaden<br/><span>Morales</span></h1><p className="hero-sub">CS &amp; Applied AI student building full-stack web apps, mobile tools, and smart AI products.</p><div className="edu-pill"><span className="edu-dot"/>College of Charleston <i/> B.A. Computer Science, Minor in Applied AI <i/> Expected May 2027 <i/> Charleston, SC</div><div className="hero-actions"><a className="btn btn-primary glow" href="#projects">See my work <ArrowDown size={16}/></a><a className="btn" href="https://github.com/moralesjs-hub" target="_blank" rel="noreferrer"><Github size={16}/> GitHub</a><a className="hero-link" href="https://www.linkedin.com/in/jadensmorales/" target="_blank" rel="noreferrer">LinkedIn <ArrowUpRight size={15}/></a></div><div className="hero-meta"><span><span className="signal"/>ONLINE</span><span className="mono">2026</span></div></motion.div>
- <InteractiveTerminal github={github} onSelectProject={setSelected}/></div><a className="scroll-cue mono" href="#projects">SCROLL TO EXPLORE <ArrowDown size={12}/></a></section>
+ <InteractiveTerminal github={github} onSelectProject={setSelected} onPlay={()=>setGameOpen(true)}/></div><a className="scroll-cue mono" href="#projects">SCROLL TO EXPLORE <ArrowDown size={12}/></a></section>
  <section className="section projects-section" id="projects">
   <div className="shell">
    <div className="section-head">
@@ -136,7 +343,7 @@ export function Portfolio({github}:{github:GitHubProfile}) {
  <section className="section skills-section" id="skills"><div className="shell"><div className="section-head"><div><p className="eyebrow">TOOLS &amp; TECH</p><h2 className="section-title">What <span className="cyan">I use.</span></h2></div><span className="mono section-index">CAPABILITIES</span></div><div className="skills-grid">{skills.map((group,index)=><motion.article className="skill-card card" key={group.title} initial={{opacity:0,y:16}} whileInView={{opacity:1,y:0}} viewport={{once:true,amount:0.15}} transition={{duration:0.35,delay:index*0.06}} whileHover={{y:-5,transition:{type:"spring",stiffness:360,damping:24}}} onMouseMove={event=>{const rect=event.currentTarget.getBoundingClientRect();event.currentTarget.style.setProperty("--mx",`${event.clientX-rect.left}px`);event.currentTarget.style.setProperty("--my",`${event.clientY-rect.top}px`)}}><div className="skill-head"><span className="skill-icon">{index===0?<Terminal/>:index===1?<Cpu/>:index===2?<Database/>:<Zap/>}</span><span className="mono skill-count">0{index+1}</span></div><h3>{group.title}</h3><div className="skill-tags">{group.items.map(item=><span key={item}>{item}</span>)}</div></motion.article>)}</div></div></section>
  <section className="section experience-section" id="experience"><div className="shell"><div className="section-head"><div><p className="eyebrow">EXPERIENCE / COMMUNITY</p><h2 className="section-title">Where I've <span className="cyan">worked &amp; learned.</span></h2></div><span className="mono section-index">2020 &ndash; PRESENT</span></div><div className="experience-layout"><div className="timeline"><article className="timeline-item"><span className="timeline-mark"/><div className="timeline-date mono">2020 &ndash; PRESENT <span>CHARLESTON, SC</span></div><h3>Restaurant Server <span className="muted">/ Hospitality</span></h3><p className="muted">Keep tables, orders, and kitchen timing moving smoothly during busy shifts, and solve guest issues on the spot.</p></article><article className="timeline-item"><span className="timeline-mark"/><div className="timeline-date mono">COLLEGE OF CHARLESTON</div><h3>Campus clubs</h3><p className="muted">Coding/Tech Club &middot; hackathons and coding with peers. Chess Club &middot; regular games focused on strategy and planning ahead.</p></article></div><div className="development"><div className="development-heading"><p className="eyebrow mono">LEARNING / CERTIFICATES</p><h3>Always <span className="cyan">learning.</span></h3><p className="muted">Building hands-on skills in AI and software.</p></div><article className="cert-card card"><div className="cert-meta"><span className="issuer-badge">DeepLearning.AI</span><span className="cert-status">CERTIFICATE</span></div><span className="cert-stamp">AI<br/>CERT</span><h3>Generative AI for Software Development</h3><p className="muted">Using AI tools to plan, build, test, and improve software.</p><div className="cert-footer"><span className="mono">FROM / DEEPLEARNING.AI</span><span className="mono">COMPLETED / 10/14/2026</span></div></article><article className="module-card card"><div><p className="eyebrow mono">SHORT COURSES</p><h3>AI agent courses</h3><p className="muted">Short courses on how AI agents remember, work together, and connect to tools.</p></div><div className="cert-tags"><span>LangGraph Agentic Memory</span><span>Multi-Agent Systems (crewAI)</span><span>MCP Application Architecture</span><span>Adaptive Agents</span></div><span className="mono module-issuer">DEEPLEARNING.AI / SPECIALIZED MODULES</span></article></div></div></div></section>
  <section className="section contact-section" id="contact"><div className="shell"><motion.div className="contact-card card" initial={{opacity:0,y:20}} whileInView={{opacity:1,y:0}} viewport={{once:true,amount:0.2}} transition={{duration:0.45}}><div className="contact-glow"/><div className="contact-inner"><p className="eyebrow">LET'S TALK</p><h2>Let's build<br/><span className="cyan">something great.</span></h2><p className="muted">Open to software and AI roles. Got an idea or a role in mind? Reach out.</p><div className="contact-actions"><button className="btn btn-primary" onClick={handleCopy}>{copied?<Check size={16}/>:<Copy size={16}/>} {copied?"Email copied":"Copy email address"}</button><a className="btn" href="mailto:jadensmorales04@gmail.com">jadensmorales04@gmail.com <ArrowUpRight size={14}/></a></div><div className="contact-links"><a href="tel:+18434157012">+1 843 415 7012</a><a href="https://github.com/moralesjs-hub" target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={13}/></a><a href="https://www.linkedin.com/in/jadensmorales/" target="_blank" rel="noreferrer">LinkedIn <ArrowUpRight size={13}/></a></div></div><div className="contact-orb" aria-hidden="true"><div><Activity/><span>READY TO CONNECT</span></div></div></motion.div></div></section>
- </main><footer className="footer"><div className="shell footer-inner"><a href="#home" className="wordmark mono">JM <span>//</span> DEV <i className="brand-pulse"/></a><span className="muted">Designed and engineered by Jaden Morales</span><span className="mono footer-status"><i/> AVAILABLE FOR 2027</span><span className="muted">&copy; {new Date().getFullYear()} Jaden Morales</span></div></footer><Drawer project={selected} onClose={()=>setSelected(null)}/>
+ </main><footer className="footer"><div className="shell footer-inner"><a href="#home" className="wordmark mono">JM <span>//</span> DEV <i className="brand-pulse"/></a><span className="muted">Designed and engineered by Jaden Morales</span><span className="mono footer-status"><i/> AVAILABLE FOR 2027</span><span className="muted">&copy; {new Date().getFullYear()} Jaden Morales</span></div></footer><Drawer project={selected} onClose={()=>setSelected(null)}/><SpaceInvadersModal open={gameOpen} onClose={()=>setGameOpen(false)}/>
  <style jsx global>{`
  .nav{height:74px;position:sticky;top:0;z-index:30;background:#09090bc9;backdrop-filter:blur(18px);border-bottom:1px solid #ffffff0d}.nav-inner{height:100%;display:flex;align-items:center;justify-content:space-between}.wordmark{font-size:14px;font-weight:800;letter-spacing:.05em}.wordmark span{color:var(--cyan);padding:0 4px}.nav-links{display:flex;align-items:center;gap:clamp(13px,2vw,24px);font-size:12px;line-height:1;color:#c4c4ca;white-space:nowrap}.nav-links a{min-height:40px;display:inline-flex;align-items:center;justify-content:center;line-height:1;transition:color .2s}.nav-links a:hover{color:var(--cyan)}.nav-links a:focus-visible,.mobile-menu:focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:7px}.nav-links .nav-resume{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-height:36px;line-height:1;color:var(--cyan);padding:0 11px;border:1px solid #22d3ee48;border-radius:8px;background:#22d3ee0a}.mobile-menu{display:none;align-items:center;justify-content:center;width:42px;height:42px}
  .hero{position:relative;min-height:calc(100vh - 74px);display:flex;align-items:center;overflow:hidden;border-bottom:1px solid #ffffff0a}.hero-dots{position:absolute;inset:0 0 0 35%;opacity:.37;background-image:radial-gradient(#70707875 1px,transparent 1px);background-size:23px 23px;mask-image:radial-gradient(ellipse at 57% 42%,#000 0%,transparent 69%);pointer-events:none}.hero-layout{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:55px;align-items:center;padding-top:45px;padding-bottom:78px}.status{display:inline-flex;align-items:center;gap:9px;background:#10b98112;border:1px solid #10b98133;border-radius:30px;padding:8px 12px;color:#a7f3d0;font:10px ui-monospace,monospace;letter-spacing:.025em}.pulse,.signal{height:7px;width:7px;border-radius:50%;background:var(--green);display:inline-block;box-shadow:0 0 10px #10b981aa;animation:pulse 1.9s infinite}.hero-kicker{margin-top:39px;margin-bottom:12px}.hero h1{font-size:clamp(60px,8vw,100px);line-height:.94;letter-spacing:-.085em;margin:0;font-weight:720}.hero h1 span{color:#9999a2}.hero-sub{font-size:18px;color:#c4c4ca;line-height:1.6;max-width:490px;margin:22px 0 17px}.edu-pill{display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-size:10px;color:#9c9ca4;line-height:1.8}.edu-pill i{height:3px;width:3px;border-radius:100%;background:#52525b}.edu-dot{width:6px;height:6px;border-radius:100%;background:var(--cyan)}.hero-actions{display:flex;align-items:center;gap:11px;margin-top:27px}.hero-link{font-size:12px;color:#b7b7c0;display:inline-flex;gap:3px;align-items:center;margin-left:5px}.hero-meta{display:flex;gap:20px;align-items:center;margin-top:35px;color:#787882;font:9px ui-monospace,monospace;letter-spacing:.08em}.hero-meta>span:first-child{display:flex;align-items:center;gap:7px;color:#b5b5bd}.hero-meta .signal{height:5px;width:5px}.telemetry{padding:24px;position:relative;overflow:hidden;box-shadow:0 22px 90px #0008,0 0 70px #22d3ee0a}.telemetry:before{content:"";position:absolute;width:240px;height:220px;background:#22d3ee0a;filter:blur(65px);right:-80px;top:20px;pointer-events:none}.telemetry-top{display:flex;justify-content:space-between;align-items:center}.telemetry-top .eyebrow{font-size:9px;margin:0 0 6px}.telemetry-top h2{margin:0;font-size:22px;letter-spacing:-.04em}.live-chip{display:flex;gap:7px;align-items:center;font:9px ui-monospace,monospace;color:#a7f3d0;border:1px solid #10b98135;background:#10b9810b;padding:6px 8px;border-radius:6px}.live-chip i,.footer-status i{height:5px;width:5px;background:var(--green);border-radius:100%;box-shadow:0 0 8px #10b981;display:inline-block}.telemetry-display{height:190px;margin:19px 0 13px;position:relative;overflow:hidden;border-radius:12px;background:radial-gradient(ellipse at 48% 50%,#1b3339,#111318 67%);border:1px solid #ffffff0b;display:flex;align-items:center;justify-content:center;gap:15px}.telemetry-icons{display:flex;align-items:center;gap:12px;position:absolute;top:27px}.telemetry-icons span{width:32px;height:32px;border-radius:8px;background:#1c2228;border:1px solid #41434b;display:grid;place-items:center;color:var(--cyan)}.telemetry-icons svg{width:15px}.telemetry-line{position:absolute;top:44px;left:calc(50% - 59px);width:120px;height:1px;background:linear-gradient(90deg,transparent,var(--cyan),transparent)}.telemetry-line i{position:absolute;top:-2px;width:4px;height:4px;border-radius:100%;background:#a5f3fc;animation:travel 2.5s linear infinite}.telemetry-line i:nth-child(2){animation-delay:.8s}.telemetry-line i:nth-child(3){animation-delay:1.6s}.telemetry-pulse{position:absolute;top:76px;width:105px;height:45px;border:1px solid #22d3ee2c;border-radius:50%;box-shadow:0 0 23px #22d3ee15;transform:perspective(60px) rotateX(38deg)}.telemetry-code{position:absolute;bottom:18px;left:21px;white-space:pre-line;color:#9baab1;font-size:9px;line-height:1.8}.telemetry-projects{display:grid;grid-template-columns:1fr 1fr;gap:7px}.telemetry-project{border:1px solid #ffffff0a;border-radius:7px;background:#ffffff04;color:#aaaab2;padding:8px;text-align:left;font-size:10px;display:flex;align-items:center;gap:7px;cursor:pointer}.telemetry-project>span{font:9px ui-monospace,monospace;color:#6e6e78}.telemetry-project svg{margin-left:auto;opacity:0}.telemetry-project:hover,.telemetry-project.active{border-color:#22d3ee44;color:#d3faff;background:#22d3ee09}.telemetry-project.active svg{opacity:1;color:var(--cyan)}.github-signal{margin-top:14px;padding-top:13px;border-top:1px solid #ffffff0c;display:flex;align-items:center;gap:10px}.github-mini{width:31px;height:31px;display:grid;place-items:center;background:#ffffff0a;border-radius:8px;color:#eee}.github-signal>span:nth-child(2){display:flex;flex-direction:column;gap:3px}.github-signal b{font-size:10px;font-weight:500}.github-signal small{font-size:9px;color:#777780}.github-signal>a{margin-left:auto;color:#8b8b93}.scroll-cue{position:absolute;bottom:25px;left:50%;transform:translateX(-50%);color:#6d6d76;font-size:9px;letter-spacing:.12em}.scroll-cue span{color:var(--cyan);padding-left:8px}
